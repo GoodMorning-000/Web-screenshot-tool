@@ -1,6 +1,20 @@
-from playwright.async_api import async_playwright
-from config.settings import settings
 import os
+import platform
+from pathlib import Path
+
+from playwright.async_api import async_playwright
+
+from config.settings import settings
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+STEALTH_SCRIPT = BASE_DIR / 'config' / 'browser.js'
+
+USER_AGENT = (
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+    'AppleWebKit/537.36 '
+    '(KHTML, like Gecko) '
+    'Chrome/123.0.0.0 Safari/537.36'
+)
 
 
 class BrowserManager:
@@ -10,29 +24,40 @@ class BrowserManager:
         self.browser = None
 
     def _get_browser_path(self):
-        chrome_paths = [
-            r'C:\Program Files\Google\Chrome\Application\chrome.exe',
-            r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
-        ]
-        for path in chrome_paths:
+        system = platform.system()
+
+        if system == 'Windows':
+            candidates = [
+                r'C:\Program Files\Google\Chrome\Application\chrome.exe',
+                r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
+                r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+                r'C:\Program Files\Microsoft\Edge\Application\msedge.exe',
+            ]
+        elif system == 'Darwin':
+            candidates = [
+                '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+                '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+                '/Applications/Chromium.app/Contents/MacOS/Chromium',
+            ]
+        else:
+            candidates = [
+                '/usr/bin/google-chrome',
+                '/usr/bin/google-chrome-stable',
+                '/usr/bin/chromium',
+                '/usr/bin/chromium-browser',
+                '/usr/bin/microsoft-edge',
+            ]
+
+        for path in candidates:
             if os.path.exists(path):
-                return ('chromium', path)
-        
-        edge_paths = [
-            r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
-            r'C:\Program Files\Microsoft\Edge\Application\msedge.exe',
-        ]
-        for path in edge_paths:
-            if os.path.exists(path):
-                return ('chromium', path)
-        
-        return (None, None)
+                return path
+        return None
 
     async def start(self):
         self.playwright = await async_playwright().start()
 
-        browser_type, browser_path = self._get_browser_path()
-        
+        browser_path = self._get_browser_path()
+
         launch_kwargs = {
             'headless': settings.HEADLESS,
             'args': [
@@ -41,7 +66,7 @@ class BrowserManager:
                 '--no-sandbox',
             ]
         }
-        
+
         if browser_path:
             launch_kwargs['executable_path'] = browser_path
 
@@ -53,24 +78,21 @@ class BrowserManager:
                 'width': settings.WINDOW_WIDTH,
                 'height': settings.WINDOW_HEIGHT,
             },
-            user_agent=(
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
-                'AppleWebKit/537.36 '
-                '(KHTML, like Gecko) '
-                'Chrome/123.0.0.0 Safari/537.36'
-            ),
+            user_agent=USER_AGENT,
             locale='zh-CN',
             timezone_id='Asia/Shanghai'
         )
 
-        await context.add_init_script(
-            path='config/browser.js'
-        )
-
-        page = await context.new_page()
-
-        return page
+        try:
+            if STEALTH_SCRIPT.exists():
+                await context.add_init_script(path=str(STEALTH_SCRIPT))
+            return await context.new_page()
+        except Exception:
+            await context.close()
+            raise
 
     async def close(self):
-        await self.browser.close()
-        await self.playwright.stop()
+        if self.browser:
+            await self.browser.close()
+        if self.playwright:
+            await self.playwright.stop()
